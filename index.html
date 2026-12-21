@@ -91,6 +91,17 @@
   .hub:disabled { background: #6b5f8f; cursor: default; }
   .hub:not(:disabled):hover { filter: brightness(1.1); }
 
+  /* tap-a-category picker (skip the spin) */
+  .picker { margin: 14px 0 0; text-align: center; }
+  .picker .note { margin: 0 0 8px; }
+  .picker-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+  .pick {
+    display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 999px;
+    border: 2px solid; font-weight: 700; font-size: .82rem; background: transparent;
+  }
+  .pick:disabled { opacity: .45; cursor: default; box-shadow: none !important; }
+  .pick:not(:disabled):active { transform: scale(.96); }
+
   /* stage */
   .stage { margin-top: 14px; min-height: 190px; text-align: center; }
   .cat-banner {
@@ -175,6 +186,11 @@
       <svg class="pointer" width="34" height="30" viewBox="0 0 34 30" aria-hidden="true"><path d="M17 30 L2 2 H32 Z" fill="#fff"/></svg>
       <svg viewBox="-104 -104 208 208" aria-hidden="true"><g id="wheel"></g></svg>
       <button class="hub" id="spin" disabled>SPIN</button>
+    </div>
+
+    <div class="picker">
+      <p class="note">Playing on the physical board? Tap the category you landed on to skip the spin.</p>
+      <div class="picker-row" id="picker"></div>
     </div>
 
     <div class="stage" id="stage">
@@ -523,7 +539,14 @@ async function spinWheelTo(idx, n) {
 function lockUI(locked) {
   game.busy = locked;
   $('#spin').disabled = locked;
-  document.querySelectorAll('.tab').forEach(t => t.disabled = locked);
+  document.querySelectorAll('.tab, .pick').forEach(t => t.disabled = locked);
+}
+
+function buildPicker() {
+  const off = $('#spin').disabled;      // stays disabled until the player is ready or while busy
+  $('#picker').innerHTML = getCats(game.mode).map((c, i) =>
+    `<button class="pick" data-i="${i}" style="color:${c.color};border-color:${c.color};background:${c.color}1c;box-shadow:0 0 10px ${c.color}44"${off ? ' disabled' : ''}>`
+    + iconSvg(c.icon, 20, c.color) + `<span>${c.short}</span></button>`).join('');
 }
 
 function computeStart(track) {
@@ -533,18 +556,20 @@ function computeStart(track) {
   return hi > lo ? Math.floor(lo + Math.random() * (hi - lo)) : 0;
 }
 
-async function spin() {
+// forcedIdx (a category index) skips the wheel; otherwise a random category is spun
+async function spin(forcedIdx) {
   if (game.busy) return;
+  const tapped = Number.isInteger(forcedIdx);
   lockUI(true); showError('');
   try {
     await game.engine.prepare();
     const cats = getCats(game.mode);
-    const idx = rand(cats.length), cat = cats[idx];
+    const idx = tapped ? forcedIdx : rand(cats.length), cat = cats[idx];
     const pool = CONFIG.pools.find(p => p.id === game.pool) || CONFIG.pools[0];
-    show('stLoading'); $('#stCat').hidden = true; $('#stLoading').textContent = 'Spinning…';
+    show('stLoading'); $('#stCat').hidden = true; $('#stLoading').textContent = tapped ? 'Finding a song…' : 'Spinning…';
     const pending = game.engine.pickTrack(pool);
     pending.catch(() => {});                       // avoid unhandled-rejection noise; awaited below
-    await spinWheelTo(idx, cats.length);
+    if (!tapped) await spinWheelTo(idx, cats.length);
     const b = $('#catBanner');
     b.innerHTML = iconSvg(cat.icon, 30, cat.color) + `<span>${cat.name}</span>`;
     b.style.cssText = `color:${cat.color};border-color:${cat.color};background:${cat.color}24;box-shadow:0 0 18px ${cat.color}66, inset 0 0 12px ${cat.color}33`;
@@ -622,7 +647,7 @@ function buildTabs() {
     const b = e.target.closest('.tab'); if (!b || game.busy) return;
     game.mode = b.dataset.mode; LS.set('hs_mode', game.mode);
     tabs.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-selected', t === b));
-    drawWheel(); $('#wheel').style.transition = 'none'; $('#wheel').style.transform = 'rotate(0deg)';
+    drawWheel(); buildPicker(); $('#wheel').style.transition = 'none'; $('#wheel').style.transform = 'rotate(0deg)';
     game.rotation = 0; requestAnimationFrame(() => requestAnimationFrame(() => $('#wheel').style.transition = ''));
     show('stIdle'); showError('');
   };
@@ -639,10 +664,10 @@ async function startGame(engine) {
   game.seconds = Number(LS.get('hs_seconds')) || CONFIG.defaultSeconds;
   game.startMode = LS.get('hs_start') || 'mid';
   $('#seconds').value = game.seconds; $('#secondsOut').textContent = game.seconds; $('#startMode').value = game.startMode;
-  buildTabs(); drawWheel(); show('stIdle');
+  buildTabs(); drawWheel(); buildPicker(); show('stIdle');
   try {
     await engine.init();
-    $('#spin').disabled = false;
+    lockUI(false);
     $('#logout').hidden = engine.name !== 'spotify';
   } catch (e) {
     setStatus('Problem', 'bad'); showError(e.message || String(e));
@@ -651,8 +676,9 @@ async function startGame(engine) {
 }
 
 /* ---------------- wire up + boot ---------------- */
-$('#spin').onclick = spin;
-$('#again').onclick = spin;
+$('#spin').onclick = () => spin();
+$('#again').onclick = () => spin();
+$('#picker').onclick = e => { const b = e.target.closest('.pick'); if (b && !b.disabled) spin(Number(b.dataset.i)); };
 $('#replay').onclick = replay;
 $('#revealNow').onclick = () => game.skip && game.skip();
 $('#seconds').oninput = e => { game.seconds = Number(e.target.value); $('#secondsOut').textContent = game.seconds; LS.set('hs_seconds', game.seconds); };
